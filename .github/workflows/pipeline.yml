@@ -46,12 +46,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      # CHANGED: removed "cache: maven" so ~/.m2 starts empty and all
+      # dependencies are resolved through Artifactory (populating the remote cache).
       - name: Set up JDK 19
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "19"
-          cache: maven
 
       - name: Install Maven 3.9.9
         shell: bash
@@ -98,27 +99,26 @@ jobs:
             --repo-deploy-releases="${{ vars.MVN_VIRTUAL_RELEASE_REPO }}" \
             --repo-deploy-snapshots="${{ vars.MVN_VIRTUAL_SNAPSHOTS_REPO }}"
 
+      # CHANGED: jf mvn instead of mvn, so dependencies resolve via Artifactory.
       - name: Display Maven dependency tree
         shell: bash
         run: |
           set -euo pipefail
 
-          mvn dependency:tree \
+          jf mvn dependency:tree \
             -DoutputType=text \
             -DoutputFile=dependency-tree.txt
 
           echo "===== Maven dependency tree ====="
           cat dependency-tree.txt
 
-      - name: Submit Maven dependencies to GitHub
-        uses: advanced-security/maven-dependency-submission-action@v5
-
+      # CHANGED: jf mvn instead of mvn.
       - name: Set Maven project version
         shell: bash
         run: |
           set -euo pipefail
 
-          mvn versions:set \
+          jf mvn versions:set \
             -DnewVersion="${GITHUB_RUN_NUMBER}" \
             -DgenerateBackupPoms=false
 
@@ -128,6 +128,11 @@ jobs:
           set -euo pipefail
 
           jf mvn clean install
+
+      # CHANGED: moved after the Maven build. This action runs plain mvn
+      # (direct to Maven Central), so it must not populate ~/.m2 before jf mvn.
+      - name: Submit Maven dependencies to GitHub
+        uses: advanced-security/maven-dependency-submission-action@v5
 
       - name: Set Docker image metadata
         id: set-docker-metadata
@@ -144,12 +149,17 @@ jobs:
           echo "docker-image=${DOCKER_IMAGE}" >> "$GITHUB_OUTPUT"
           echo "docker-subject=${DOCKER_SUBJECT}" >> "$GITHUB_OUTPUT"
 
+      # CHANGED: pass the registry and remote repo so the Dockerfile can pull
+      # the base image through Artifactory. Requires a new repo variable
+      # DOCKER_REMOTE_REPOSITORY and the Dockerfile edit described below.
       - name: Build Docker image
         shell: bash
         run: |
           set -euo pipefail
 
           jf docker build \
+            --build-arg REGISTRY="${{ secrets.JF_DOCKER_REGISTRY }}" \
+            --build-arg DOCKER_REMOTE_REPO="${{ vars.DOCKER_REMOTE_REPOSITORY }}" \
             --tag "${DOCKER_IMAGE}" \
             .
 
